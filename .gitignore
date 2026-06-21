@@ -1,0 +1,42 @@
+# Build output and intermediates (contain absolute machine paths — never commit)
+[Bb]in/
+[Oo]bj/
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+[Ww][Ii][Nn]32/
+build/
+bld/
+[Oo]ut/
+
+# Visual Studio / Rider / VS Code
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.userprefs
+*.userosscache
+*.sln.docstates
+
+# Test / coverage artifacts
+[Tt]est[Rr]esults/
+[Cc]overage*/
+*.coverage
+*.coveragexml
+*.binlog
+
+# NuGet
+*.nupkg
+packages/
+.nuget/
+
+# OS cruft
+Thumbs.db
+ehthumbs.db
+desktop.ini
+.DS_Store
+
+# Claude Code local settings (machine-specific permission allow-list)
+.claude/settings.local.json

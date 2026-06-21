@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/WindowsAudioProfile.App/WindowsAudioProfile.App.csproj" />
+    <Project Path="src/WindowsAudioProfile.Core/WindowsAudioProfile.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/WindowsAudioProfile.Tests/WindowsAudioProfile.Tests.csproj" />
+  </Folder>
+</Solution>

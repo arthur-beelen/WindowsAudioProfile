@@ -1,0 +1,13 @@
+<Project>
+
+  <!--
+    This project tree lives on a network share (Z:), and Windows refuses to execute
+    binaries from there. Redirect each project's build output (bin) to local disk so the
+    produced .exe / test host can actually run. Intermediate files (obj) stay alongside
+    the sources, which is fine because nothing is executed from there.
+  -->
+  <PropertyGroup>
+    <BaseOutputPath>$(LOCALAPPDATA)\wap-build\$(MSBuildProjectName)\bin\</BaseOutputPath>
+  </PropertyGroup>
+
+</Project>
