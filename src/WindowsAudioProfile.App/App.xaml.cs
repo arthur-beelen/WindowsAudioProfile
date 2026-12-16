@@ -8,7 +8,6 @@ using System.Windows.Interop;
 using System.Windows.Threading;
 using H.NotifyIcon;
 using WindowsAudioProfile.App.Hotkeys;
-using WindowsAudioProfile.App.Startup;
 using WindowsAudioProfile.App.ViewModels;
 using WindowsAudioProfile.App.Views;
 using WindowsAudioProfile.Core.Audio;
@@ -79,13 +78,6 @@ public partial class App : Application
         CreateTrayIcon();
 
         TrackActiveProfile();
-
-        // Off the UI thread because it starts schtasks.exe. A failure is retried next time.
-        Task.Run(() =>
-        {
-            try { StartupManager.MigrateOldTask(); }
-            catch { /* the old task keeps working meanwhile */ }
-        });
     }
 
     /// <summary>Claims the single-instance mutex; false if another copy already has it.</summary>
@@ -98,7 +90,7 @@ public partial class App : Application
         }
         catch (UnauthorizedAccessException)
         {
-            return false; // held by a copy running as administrator (version 1.0 always did)
+            return false; // held by a copy running as administrator
         }
     }
 
