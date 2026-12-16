@@ -4,8 +4,10 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using H.NotifyIcon;
 using WindowsAudioProfile.App.Hotkeys;
+using WindowsAudioProfile.App.Startup;
 using WindowsAudioProfile.App.ViewModels;
 using WindowsAudioProfile.App.Views;
 using WindowsAudioProfile.Core.Audio;
@@ -28,7 +30,9 @@ public partial class App : Application
     private HotkeyManager? _hotkeys;
     private SettingsWindow? _settingsWindow;
     private NotificationWindow? _notification;
-    private System.Windows.Threading.DispatcherTimer? _activeTimer;
+    private AudioChangeMonitor? _audioChanges;
+    private DispatcherTimer? _changeTimer;   // waits for a burst of change notifications to end
+    private DispatcherTimer? _fallbackTimer; // in case a change comes without a notification
     private Icon? _generatedTrayIcon; // current dynamically-rendered tray icon (disposed on replace)
 
     /// <summary>Raised on the UI thread whenever the active-profile evaluation may have changed.</summary>
@@ -44,8 +48,7 @@ public partial class App : Application
         base.OnStartup(e);
 
         // Only one copy of the app may run at a time.
-        _instanceMutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out bool isNew);
-        if (!isNew)
+        if (!TryBecomeOnlyInstance())
         {
             MessageBox.Show("Windows Audio Profile is already running (check the system tray).",
                 "Already running", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -68,11 +71,56 @@ public partial class App : Application
 
         CreateTrayIcon();
 
-        // Track which profile is active for the tray icon/tooltip, refreshed periodically so
-        // changes made outside the app (e.g. the Windows volume flyout) are reflected too.
-        _activeTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
-        _activeTimer.Tick += (_, _) => RefreshActiveProfile();
-        _activeTimer.Start();
+        TrackActiveProfile();
+
+        // Off the UI thread because it starts schtasks.exe. A failure is retried next time.
+        Task.Run(() =>
+        {
+            try { StartupManager.MigrateOldTask(); }
+            catch { /* the old task keeps working meanwhile */ }
+        });
+    }
+
+    /// <summary>Claims the single-instance mutex; false if another copy already has it.</summary>
+    private bool TryBecomeOnlyInstance()
+    {
+        try
+        {
+            _instanceMutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out bool isNew);
+            return isNew;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false; // held by a copy running as administrator (version 1.0 always did)
+        }
+    }
+
+    /// <summary>
+    /// Keeps the tray icon and the settings window in step with the system, also when something
+    /// is changed outside the app (e.g. in the Windows sound menu).
+    /// </summary>
+    private void TrackActiveProfile()
+    {
+        // One change causes a burst of notifications, so refresh once it has been quiet briefly.
+        _changeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        _changeTimer.Tick += (_, _) =>
+        {
+            _changeTimer.Stop();
+            _audioChanges?.FollowDefaultDeviceVolume();
+            RefreshActiveProfile();
+        };
+
+        _audioChanges = new AudioChangeMonitor();
+        // Notifications arrive on a Windows audio thread; hop to the UI thread without blocking it.
+        _audioChanges.Changed += () => Dispatcher.BeginInvoke(() =>
+        {
+            _changeTimer.Stop();
+            _changeTimer.Start();
+        });
+
+        _fallbackTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(60) };
+        _fallbackTimer.Tick += (_, _) => RefreshActiveProfile();
+        _fallbackTimer.Start();
         RefreshActiveProfile();
     }
 
@@ -103,34 +151,12 @@ public partial class App : Application
         Task.Run(() =>
         {
             ProfileApplyResult result = _applier.Apply(profile);
-            LogApply(profile, result);
             Dispatcher.Invoke(() =>
             {
                 ShowNotification(result, profile.HotkeyDigit);
                 RefreshActiveProfile();
             });
         });
-    }
-
-    /// <summary>Diagnostic log of what was actually applied (temporary, for debugging).</summary>
-    private void LogApply(AudioProfile profile, ProfileApplyResult result)
-    {
-        try
-        {
-            string path = System.IO.Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "wap-build", "app-log.txt");
-            var sb = new System.Text.StringBuilder();
-            sb.AppendLine($"[{DateTime.Now:HH:mm:ss}] Applied '{profile.Name}' (hotkey {profile.HotkeyDigit})");
-            sb.AppendLine($"  device: {profile.Device?.DeviceName ?? "(current default)"}");
-            sb.AppendLine($"  spatial target: {(profile.Spatial is { } s ? $"{s.ProviderName} {s.Clsid}" : "(none/null)")}");
-            foreach (SettingResult r in result.Results)
-                sb.AppendLine($"  [{(r.Success ? "OK" : "FAIL")}] {r.Setting}: {r.Detail}");
-            string? dev = profile.Device?.DeviceId ?? _audio.GetDefaultDeviceId();
-            if (dev is not null)
-                sb.AppendLine($"  spatial AFTER: {_audio.GetSpatial(dev)}");
-            System.IO.File.AppendAllText(path, sb.ToString());
-        }
-        catch { /* diagnostics only */ }
     }
 
     private void ShowNotification(ProfileApplyResult result, int? number)
@@ -278,7 +304,9 @@ public partial class App : Application
 
     private void ExitApp()
     {
-        _activeTimer?.Stop();
+        _fallbackTimer?.Stop();
+        _changeTimer?.Stop();
+        _audioChanges?.Dispose();
         _trayIcon?.Dispose();
         _generatedTrayIcon?.Dispose();
         _hotkeys?.Dispose();

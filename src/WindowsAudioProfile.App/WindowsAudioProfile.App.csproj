@@ -8,7 +8,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
-    <!-- Ships inside the .exe; requests administrator rights at launch (see app.manifest). -->
+    <!-- Ships inside the .exe: normal user rights, supported Windows versions, DPI. -->
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- Friendly product info shown in Task Manager / file properties. -->
     <AssemblyName>WindowsAudioProfile</AssemblyName>

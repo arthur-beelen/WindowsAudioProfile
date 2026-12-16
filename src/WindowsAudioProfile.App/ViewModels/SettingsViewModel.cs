@@ -39,7 +39,7 @@ public partial class SettingsViewModel : ObservableObject
     /// <summary>Two-way bound to the dark-mode toggle; applies and persists the theme live.</summary>
     [ObservableProperty] private bool _isDarkMode;
 
-    /// <summary>Two-way bound to the "start with Windows (as admin)" toggle.</summary>
+    /// <summary>Two-way bound to the "start with Windows" toggle.</summary>
     [ObservableProperty] private bool _startWithWindows;
 
     public SettingsViewModel(ConfigStore store, AppConfig config, IAudioController audio, App app)
@@ -52,7 +52,7 @@ public partial class SettingsViewModel : ObservableObject
         // Assign the backing field directly so this does not trigger a save during construction.
         _isDarkMode = config.IsDarkMode;
 
-        // The scheduled task is the source of truth for auto-start; reflect its real state.
+        // Windows is the source of truth for auto-start; reflect its real state.
         _startWithWindows = StartupManager.IsEnabled();
         _config.StartWithWindows = _startWithWindows;
 
@@ -98,7 +98,7 @@ public partial class SettingsViewModel : ObservableObject
             _config.StartWithWindows = value;
             _store.Save(_config);
             StatusMessage = value
-                ? "This app will start with Windows (as administrator)."
+                ? "This app will start with Windows."
                 : "This app will no longer start with Windows.";
         }
         catch (Exception ex)

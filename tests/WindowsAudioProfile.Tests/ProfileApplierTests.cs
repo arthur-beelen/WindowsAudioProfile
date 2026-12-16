@@ -61,4 +61,22 @@ public class ProfileApplierTests
         Assert.False(volume.Success);
         Assert.Empty(audio.Calls); // never attempted, because there was no target device
     }
+
+    [Theory]
+    [InlineData(96000, true, false)]  // Windows drops to 48 kHz for spatial audio: must be reported
+    [InlineData(96000, false, true)]  // spatial Off leaves the format alone
+    [InlineData(48000, true, true)]
+    public void Apply_ReportsFormatThatSpatialAudioChanged(int sampleRate, bool spatialOn, bool formatSucceeds)
+    {
+        var audio = new FakeAudioController { FormatForcedBySpatial = new FormatSetting(48000, 24, 2) };
+        var profile = new AudioProfile
+        {
+            Format = new FormatSetting(sampleRate, 24, 2),
+            Spatial = new SpatialAudioSetting(spatialOn ? Guid.NewGuid() : Guid.Empty, "Provider"),
+        };
+
+        ProfileApplyResult result = new ProfileApplier(audio).Apply(profile);
+
+        Assert.Equal(formatSucceeds, result.Results.Single(r => r.Setting == "Format").Success);
+    }
 }

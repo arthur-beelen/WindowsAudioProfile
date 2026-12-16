@@ -3,11 +3,11 @@
 
   <assemblyIdentity version="1.0.0.0" name="WindowsAudioProfile.app" />
 
-  <!-- Request administrator rights at launch (needed for audio registry writes). -->
+  <!-- Run with normal rights: all changes go through the audio service, which allows them. -->
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
     <security>
       <requestedPrivileges xmlns="urn:schemas-microsoft-com:asm.v3">
-        <requestedExecutionLevel level="requireAdministrator" uiAccess="false" />
+        <requestedExecutionLevel level="asInvoker" uiAccess="false" />
       </requestedPrivileges>
     </security>
   </trustInfo>

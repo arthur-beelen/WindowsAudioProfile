@@ -35,7 +35,7 @@ public sealed class ProfileApplier
 
         if (profile.Format is { } format)
         {
-            RunOnDevice(results, "Format", $"{format.SampleRate} Hz, {format.BitDepth}-bit, {format.Channels}ch",
+            RunOnDevice(results, "Format", Describe(format),
                 targetDeviceId, id => _controller.SetFormat(id, format));
         }
 
@@ -51,8 +51,27 @@ public sealed class ProfileApplier
                 id => _controller.SetSpatial(id, spatial.Clsid));
         }
 
+        ReportFormatChangedBySpatial(results, profile, targetDeviceId);
         return new ProfileApplyResult(profile.Name, results);
     }
+
+    /// <summary>
+    /// Windows only allows spatial audio on stereo at up to 48 kHz. Turning it on silently changes
+    /// any other format, so a format that was applied first may no longer be in effect.
+    /// </summary>
+    private void ReportFormatChangedBySpatial(List<SettingResult> results, AudioProfile profile, string? deviceId)
+    {
+        int index = results.FindIndex(r => r.Setting == "Format" && r.Success);
+        if (index < 0 || deviceId is null || profile.Spatial is null || profile.Spatial.Clsid == Guid.Empty)
+            return;
+
+        if (_controller.GetFormat(deviceId) is { } actual && actual != profile.Format)
+            results[index] = new SettingResult("Format", false,
+                $"Spatial audio doesn't work with this format, so Windows changed it to {Describe(actual)}");
+    }
+
+    private static string Describe(FormatSetting format) =>
+        $"{format.SampleRate} Hz, {format.BitDepth}-bit, {format.Channels}ch";
 
     /// <summary>Runs an action, recording success with the given detail or failure with the error message.</summary>
     private static void Run(List<SettingResult> results, string setting, string detail, Action action)

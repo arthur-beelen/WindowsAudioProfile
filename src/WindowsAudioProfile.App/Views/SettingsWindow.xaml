@@ -39,7 +39,7 @@
         <!-- HEADER: title + dark-mode toggle -->
         <DockPanel Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="2" Margin="0,0,0,14">
             <CheckBox DockPanel.Dock="Right" Content="Dark mode" IsChecked="{Binding IsDarkMode}" VerticalAlignment="Center" />
-            <CheckBox DockPanel.Dock="Right" Content="Start with Windows (as admin)" IsChecked="{Binding StartWithWindows}"
+            <CheckBox DockPanel.Dock="Right" Content="Start with Windows" IsChecked="{Binding StartWithWindows}"
                       VerticalAlignment="Center" Margin="0,0,16,0" />
             <TextBlock Text="Audio Profiles" FontSize="20" FontWeight="SemiBold" />
         </DockPanel>
@@ -52,7 +52,8 @@
                 <Button Content="Remove" Width="80" Margin="8,0,0,0" Command="{Binding RemoveProfileCommand}" />
             </StackPanel>
             <ListBox ItemsSource="{Binding Profiles}" SelectedItem="{Binding SelectedProfile}"
-                     HorizontalContentAlignment="Stretch">
+                     HorizontalContentAlignment="Stretch"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                 <ListBox.ItemTemplate>
                     <DataTemplate>
                         <Grid Margin="0,3">
@@ -99,7 +100,7 @@
         <!-- RIGHT: editor for the selected profile -->
         <ScrollViewer Grid.Row="1" Grid.Column="1" VerticalScrollBarVisibility="Auto"
                       DataContext="{Binding SelectedProfile}">
-            <StackPanel>
+            <StackPanel Margin="0,0,6,0">
                 <!-- General -->
                 <Border Style="{StaticResource Card}">
                     <StackPanel>
