@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using WindowsAudioProfile.Core.Profiles;
 
 namespace WindowsAudioProfile.Core.Audio;
 
@@ -13,8 +14,8 @@ internal enum ERole
 /// <summary>
 /// Undocumented COM interface used by the Sound control panel to change the default
 /// playback device. There is no public API for this; the only contract that matters is
-/// that the methods appear in the exact vtable order below. We only call
-/// <see cref="SetDefaultEndpoint"/>; the earlier slots are placeholders to preserve order.
+/// that the methods appear in the exact vtable order below. Methods without parameters are
+/// placeholders that hold a slot; they must never be called.
 /// </summary>
 [ComImport]
 [Guid("f8679f50-850a-41cf-9c72-430f290290c8")]
@@ -39,17 +40,12 @@ internal interface IPolicyConfig
     [PreserveSig] int GetShareMode();
     [PreserveSig] int SetShareMode();
 
-    /// <summary>
-    /// Reads an endpoint property (PROPVARIANT). <paramref name="isFxStore"/> selects the FX
-    /// (effects) property store vs the main store. Used to read-modify-write spatial audio.
-    /// </summary>
-    [PreserveSig]
-    int GetPropertyValue([MarshalAs(UnmanagedType.LPWStr)] string deviceId,
-        [MarshalAs(UnmanagedType.Bool)] bool isFxStore, ref PropertyKey key, out PropVariant value);
+    [PreserveSig] int GetPropertyValue();
 
     /// <summary>
-    /// Writes an endpoint property through the audio service, which applies it live (this is
-    /// how the Sound control panel / quick-settings change spatial sound without a restart).
+    /// Writes an endpoint property through the audio service, which stores it and tells running
+    /// programs. <paramref name="isFxStore"/> selects the effects store instead of the main one.
+    /// Returns an HRESULT (0 = success).
     /// </summary>
     [PreserveSig]
     int SetPropertyValue([MarshalAs(UnmanagedType.LPWStr)] string deviceId,
@@ -87,25 +83,18 @@ internal struct PropertyKey
 }
 
 /// <summary>
-/// Minimal PROPVARIANT for the VT_BLOB values the audio property store uses. Explicit
-/// layout matches the native 64-bit struct: the union starts at offset 8, where a BLOB is
-/// {ULONG cbSize @8, BYTE* pBlobData @16}.
+/// Minimal PROPVARIANT that can only hold a 32-bit number, which is all we write. The layout
+/// matches the native 64-bit struct: 24 bytes, with the value starting at offset 8.
 /// </summary>
 [StructLayout(LayoutKind.Explicit, Size = 24)]
 internal struct PropVariant
 {
-    [FieldOffset(0)] public ushort Vt;
-    [FieldOffset(8)] public uint BlobSize;     // BLOB.cbSize
-    [FieldOffset(16)] public IntPtr BlobData;
+    private const ushort VT_UI4 = 19;
 
-    public const ushort VT_BLOB = 65;
-}
+    [FieldOffset(0)] private ushort _type;
+    [FieldOffset(8)] private uint _uint32;
 
-internal static class Ole32
-{
-    /// <summary>Frees the contents of a PROPVARIANT (the blob buffer owned by COM).</summary>
-    [DllImport("ole32.dll")]
-    public static extern int PropVariantClear(ref PropVariant pvar);
+    public static PropVariant FromUInt32(uint value) => new() { _type = VT_UI4, _uint32 = value };
 }
 
 /// <summary>
@@ -131,30 +120,57 @@ internal struct WaveFormatExtensible
     /// <summary>KSDATAFORMAT_SUBTYPE_PCM — integer PCM, which is what the "Default Format" dropdown uses.</summary>
     public static readonly Guid SubTypePcm = new("00000001-0000-0010-8000-00aa00389b71");
 
-    /// <summary>Builds a standard PCM extensible format from sample rate, bit depth and channel count.</summary>
-    public static WaveFormatExtensible CreatePcm(int sampleRate, int bitDepth, int channels)
+    /// <summary>
+    /// The ways to describe a PCM format to a device, most common first. Two things vary:
+    /// 24-bit audio is stored either in 3 bytes or padded to 4 (common on Realtek and HDMI), and
+    /// 5.1 has its surround speakers either at the back or at the sides.
+    /// </summary>
+    public static IEnumerable<WaveFormatExtensible> PcmCandidates(FormatSetting format)
     {
-        ushort blockAlign = (ushort)(channels * (bitDepth / 8));
+        int[] containers = format.BitDepth == 24 ? new[] { 24, 32 } : new[] { format.BitDepth };
+        uint[] channelMasks = format.Channels switch
+        {
+            2 => new uint[] { 0x3 },         // front left + right
+            6 => new uint[] { 0x3F, 0x60F }, // 5.1 back, 5.1 side
+            8 => new uint[] { 0x63F },       // 7.1
+            _ => new uint[] { 0 },
+        };
+        return from mask in channelMasks
+               from container in containers
+               select CreatePcm(format, container, mask);
+    }
+
+    private static WaveFormatExtensible CreatePcm(FormatSetting format, int containerBits, uint channelMask)
+    {
+        ushort blockAlign = (ushort)(format.Channels * (containerBits / 8));
         return new WaveFormatExtensible
         {
             wFormatTag = WAVE_FORMAT_EXTENSIBLE,
-            nChannels = (ushort)channels,
-            nSamplesPerSec = (uint)sampleRate,
-            nAvgBytesPerSec = (uint)(sampleRate * blockAlign),
+            nChannels = (ushort)format.Channels,
+            nSamplesPerSec = (uint)format.SampleRate,
+            nAvgBytesPerSec = (uint)(format.SampleRate * blockAlign),
             nBlockAlign = blockAlign,
-            wBitsPerSample = (ushort)bitDepth,
+            wBitsPerSample = (ushort)containerBits,
             cbSize = 22,
-            wValidBitsPerSample = (ushort)bitDepth,
-            dwChannelMask = ChannelMask(channels),
+            wValidBitsPerSample = (ushort)format.BitDepth,
+            dwChannelMask = channelMask,
             SubFormat = SubTypePcm,
         };
     }
 
-    private static uint ChannelMask(int channels) => channels switch
+    /// <summary>
+    /// Reads sample rate, bit depth and channels from a serialized format, or null if it's too
+    /// short. The bit depth is the real one (what Windows shows), not the padded storage size.
+    /// </summary>
+    public static FormatSetting? ReadSetting(ReadOnlySpan<byte> format)
     {
-        2 => 0x3,    // front left + right
-        6 => 0x3F,   // 5.1
-        8 => 0x63F,  // 7.1
-        _ => 0,
-    };
+        if (format.Length < 16)
+            return null;
+
+        int bitDepth = BitConverter.ToUInt16(format[14..]);
+        bool isExtensible = BitConverter.ToUInt16(format) == WAVE_FORMAT_EXTENSIBLE && format.Length >= 20;
+        if (isExtensible && BitConverter.ToUInt16(format[18..]) is > 0 and var validBits)
+            bitDepth = validBits;
+        return new FormatSetting((int)BitConverter.ToUInt32(format[4..]), bitDepth, BitConverter.ToUInt16(format[2..]));
+    }
 }

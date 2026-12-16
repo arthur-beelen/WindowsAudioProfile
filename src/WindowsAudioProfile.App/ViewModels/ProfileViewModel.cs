@@ -15,7 +15,7 @@ public partial class ProfileViewModel : ObservableObject
 {
     private readonly Guid _id;
     private readonly IAudioController _audio;
-    private Guid _pendingSpatialClsid; // remembers the saved provider until the list is loaded
+    private SpatialProvider _wantedSpatial = SpatialProvider.Off; // the saved or last chosen provider
 
     /// <summary>Devices offered in the device dropdown (shared from the parent view-model).</summary>
     public IReadOnlyList<AudioDeviceInfo> AvailableDevices { get; }
@@ -26,7 +26,10 @@ public partial class ProfileViewModel : ObservableObject
     public IReadOnlyList<int> BitDepthOptions { get; } = new[] { 16, 24, 32 };
     public IReadOnlyList<int> ChannelOptions { get; } = new[] { 2, 6, 8 };
 
-    /// <summary>Spatial providers available for the currently selected device (always includes Off).</summary>
+    /// <summary>
+    /// Spatial providers for the currently selected device: Off, the available ones, and the
+    /// profile's own provider even when it isn't available.
+    /// </summary>
     public ObservableCollection<SpatialProvider> SpatialProviders { get; } = new();
 
     [ObservableProperty] private string _name = "New Profile";
@@ -88,7 +91,7 @@ public partial class ProfileViewModel : ObservableObject
         if (profile.Spatial is { } spatial)
         {
             _enableSpatial = true;
-            _pendingSpatialClsid = spatial.Clsid;
+            _wantedSpatial = new SpatialProvider(spatial.Clsid, spatial.ProviderName);
         }
 
         LoadSpatialProviders();
@@ -97,7 +100,7 @@ public partial class ProfileViewModel : ObservableObject
     /// <summary>When the target device changes, reload the spatial providers offered for it.</summary>
     partial void OnSelectedDeviceChanged(AudioDeviceInfo? value)
     {
-        _pendingSpatialClsid = SelectedSpatialProvider?.Clsid ?? _pendingSpatialClsid;
+        _wantedSpatial = SelectedSpatialProvider ?? _wantedSpatial;
         LoadSpatialProviders();
     }
 
@@ -113,20 +116,26 @@ public partial class ProfileViewModel : ObservableObject
         {
             providers = deviceId is not null
                 ? _audio.GetSpatialProviders(deviceId)
-                : new[] { new SpatialProvider(Guid.Empty, "Off") };
+                : new[] { SpatialProvider.Off };
         }
         catch
         {
-            providers = new[] { new SpatialProvider(Guid.Empty, "Off") };
+            providers = new[] { SpatialProvider.Off };
         }
 
         SpatialProviders.Clear();
         foreach (SpatialProvider provider in providers)
             SpatialProviders.Add(provider);
 
-        // Re-select the saved/previous provider if it's still available, else fall back to Off.
-        SelectedSpatialProvider = SpatialProviders.FirstOrDefault(p => p.Clsid == _pendingSpatialClsid)
-            ?? SpatialProviders.FirstOrDefault();
+        // Keep showing the profile's provider when it isn't available (not installed, license
+        // expired, other device), so that pressing Save doesn't silently replace it with Off.
+        SpatialProvider? selected = SpatialProviders.FirstOrDefault(p => p.Clsid == _wantedSpatial.Clsid);
+        if (selected is null)
+        {
+            selected = _wantedSpatial with { IsAvailable = false };
+            SpatialProviders.Add(selected);
+        }
+        SelectedSpatialProvider = selected;
     }
 
     /// <summary>Builds the model. Disabled settings become null so applying skips them.</summary>
