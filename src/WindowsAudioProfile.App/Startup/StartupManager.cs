@@ -7,7 +7,7 @@ namespace WindowsAudioProfile.App.Startup;
 /// elevation, so an ordinary Startup/Run entry can't launch it silently — it would be blocked or
 /// prompt for UAC at every logon. A Scheduled Task with "run with highest privileges" is the
 /// supported way to auto-start an elevated app without a prompt. We drive <c>schtasks.exe</c>
-/// (no extra dependency, same shell-out style as SoundVolumeView). Creating/deleting the task
+/// (no extra dependency). Creating/deleting the task
 /// needs admin — which this app already has.
 /// </summary>
 public static class StartupManager

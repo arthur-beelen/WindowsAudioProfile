@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using Microsoft.Win32;
@@ -142,92 +141,10 @@ public sealed class CoreAudioController : IAudioController
 
     public void SetSpatial(string deviceId, Guid providerClsid)
     {
-        // Windows exposes NO public API to ACTIVATE a spatial provider. Writing the property
-        // store (the CLSID + an "enabled" flag) persists the choice, but the audio engine never
-        // actually switches it on — verified by experiment: the engine never rebuilds the
-        // render-parameter blobs ({908dba32...},2 / {fd8a7b27...},2) that real activation writes.
-        // The one mechanism that genuinely activates it, exactly like the quick-settings
-        // dropdown, is NirSoft's SoundVolumeView /SetSpatial, which we bundle and drive here.
-        string deviceName = GetSvvDeviceId(deviceId)
-            ?? throw new InvalidOperationException("Could not find the audio device to set spatial audio on.");
-
-        // Resolve the requested provider against what's actually available on the device.
-        // A provider that isn't available (uninstalled / not activated) falls back to Off,
-        // so a profile pointing at a now-missing provider quietly applies Off instead.
-        Guid effectiveClsid = Guid.Empty;
-        string providerName = "";
-        if (providerClsid != Guid.Empty &&
-            GetSpatialProviders(deviceId).FirstOrDefault(p => p.Clsid == providerClsid) is { } match)
-        {
-            effectiveClsid = match.Clsid;
-            providerName = match.Name;
-        }
-
-        RunSoundVolumeView("/SetSpatial", deviceName, providerName);
-
-        // SoundVolumeView is a GUI tool and returns no meaningful exit code, so confirm the
-        // change by reading the active provider back (it updates near-instantly; allow a few tries).
-        // Compare against the EFFECTIVE target so an unavailable provider verifies as Off.
-        for (int attempt = 0; attempt < 10; attempt++)
-        {
-            if (GetSpatial(deviceId) == effectiveClsid)
-                return;
-            Thread.Sleep(100);
-        }
-        throw new InvalidOperationException(
-            "Spatial audio did not change. SoundVolumeView ran but the provider was not applied.");
-    }
-
-    /// <summary>
-    /// Builds SoundVolumeView's unambiguous "Command-Line Friendly ID" for a render endpoint:
-    /// <c>{adapter}\Device\{endpoint}\Render</c> — e.g.
-    /// <c>Realtek High Definition Audio\Device\Speakers\Render</c>.
-    /// NAudio's FriendlyName is the combined "endpoint (adapter)" form, which SoundVolumeView
-    /// does NOT match; and the bare endpoint name is ambiguous (e.g. several "Speakers").
-    /// </summary>
-    private static string? GetSvvDeviceId(string deviceId)
-    {
-        using RegistryKey? props = OpenEndpointKey(deviceId, "Properties", writable: false);
-        if (props?.GetValue(DeviceDescValueName) is not string endpoint || endpoint.Length == 0)
-            return null;
-        if (props.GetValue(DeviceInterfaceNameValueName) is not string adapter || adapter.Length == 0)
-            return null;
-        return $@"{adapter}\Device\{endpoint}\Render";
-    }
-
-    /// <summary>Runs the bundled SoundVolumeView.exe with the given arguments and waits for it to finish.</summary>
-    private static void RunSoundVolumeView(params string[] arguments)
-    {
-        var psi = new ProcessStartInfo(ResolveSoundVolumeView())
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        foreach (string arg in arguments)
-            psi.ArgumentList.Add(arg);
-
-        using Process proc = Process.Start(psi)
-            ?? throw new InvalidOperationException("Could not start SoundVolumeView.");
-        if (!proc.WaitForExit(10_000))
-        {
-            try { proc.Kill(); } catch { /* best effort */ }
-            throw new InvalidOperationException("SoundVolumeView did not finish in time.");
-        }
-    }
-
-    /// <summary>Locates SoundVolumeView.exe: an env-var override (tests/spike), else bundled next to the app.</summary>
-    private static string ResolveSoundVolumeView()
-    {
-        string? overridePath = Environment.GetEnvironmentVariable("WAP_SVV_PATH");
-        if (!string.IsNullOrEmpty(overridePath) && File.Exists(overridePath))
-            return overridePath;
-
-        string bundled = Path.Combine(AppContext.BaseDirectory, "SoundVolumeView", "SoundVolumeView.exe");
-        if (File.Exists(bundled))
-            return bundled;
-
-        throw new InvalidOperationException(
-            "SoundVolumeView.exe was not found. It should ship in a 'SoundVolumeView' folder next to the app.");
+        // A provider that isn't available (uninstalled / not activated) falls back to Off, so a
+        // profile pointing at a now-missing provider quietly applies Off instead.
+        bool available = GetSpatialProviders(deviceId).Any(p => p.Clsid == providerClsid);
+        SpatialAudio.Set(deviceId, available ? providerClsid : Guid.Empty);
     }
 
     /// <summary>TEMP diagnostic: dumps the in-memory PROPVARIANT the service returns for the spatial property.</summary>
@@ -325,9 +242,6 @@ public sealed class CoreAudioController : IAudioController
     private const string DeviceFormatValueName = "{f19f064d-082c-4e27-bc73-6882a1bb8e4c},0";
     private const string DisableSysFxValueName = "{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5";
     private const string SpatialActiveValueName = "{8a845654-d6c3-4cd7-b4eb-243d4bd99032},2";
-    // Used to build SoundVolumeView's device id: endpoint name (DeviceDesc) + adapter name.
-    private const string DeviceDescValueName = "{a45c254e-df1c-4efd-8020-67d146a850e0},2";
-    private const string DeviceInterfaceNameValueName = "{b3f8fa53-0004-438e-9003-51a46e139bfc},6";
     private const string SpatialCatalogPrefix = "{a45429a4-aa63-4480-b7f8-3f2552daee93}";
     private const int FormatHeaderSize = 8;  // PROPVARIANT header before the WAVEFORMATEXTENSIBLE
     private const int SpatialCatalogNameOffset = 8;   // friendly name (UTF-16) in each catalog record
