@@ -4,6 +4,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Threading;
 using H.NotifyIcon;
 using WindowsAudioProfile.App.Hotkeys;
 using WindowsAudioProfile.App.ViewModels;
@@ -28,7 +30,11 @@ public partial class App : Application
     private HotkeyManager? _hotkeys;
     private SettingsWindow? _settingsWindow;
     private NotificationWindow? _notification;
-    private System.Windows.Threading.DispatcherTimer? _activeTimer;
+    private AudioChangeMonitor? _audioChanges;
+    private DispatcherTimer? _changeTimer;   // waits for a burst of change notifications to end
+    private DispatcherTimer? _fallbackTimer; // in case a change comes without a notification
+    private DispatcherTimer? _memoryTimer;   // see ReleaseMemorySoon
+    private (string? Name, int? Digit)? _shownInTray; // what the tray icon currently displays
     private Icon? _generatedTrayIcon; // current dynamically-rendered tray icon (disposed on replace)
 
     /// <summary>Raised on the UI thread whenever the active-profile evaluation may have changed.</summary>
@@ -44,14 +50,17 @@ public partial class App : Application
         base.OnStartup(e);
 
         // Only one copy of the app may run at a time.
-        _instanceMutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out bool isNew);
-        if (!isNew)
+        if (!TryBecomeOnlyInstance())
         {
             MessageBox.Show("Windows Audio Profile is already running (check the system tray).",
                 "Already running", MessageBoxButton.OK, MessageBoxImage.Information);
             Shutdown();
             return;
         }
+
+        // Draw with the CPU. Otherwise WPF loads the graphics driver into the process for the first
+        // window, which costs about 100 MB and is never released. These windows are tiny.
+        System.Windows.Media.RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
 
         // The app stays alive in the tray even when no window is open.
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
@@ -68,11 +77,49 @@ public partial class App : Application
 
         CreateTrayIcon();
 
-        // Track which profile is active for the tray icon/tooltip, refreshed periodically so
-        // changes made outside the app (e.g. the Windows volume flyout) are reflected too.
-        _activeTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
-        _activeTimer.Tick += (_, _) => RefreshActiveProfile();
-        _activeTimer.Start();
+        TrackActiveProfile();
+    }
+
+    /// <summary>Claims the single-instance mutex; false if another copy already has it.</summary>
+    private bool TryBecomeOnlyInstance()
+    {
+        try
+        {
+            _instanceMutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out bool isNew);
+            return isNew;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false; // held by a copy running as administrator
+        }
+    }
+
+    /// <summary>
+    /// Keeps the tray icon and the settings window in step with the system, also when something
+    /// is changed outside the app (e.g. in the Windows sound menu).
+    /// </summary>
+    private void TrackActiveProfile()
+    {
+        // One change causes a burst of notifications, so refresh once it has been quiet briefly.
+        _changeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        _changeTimer.Tick += (_, _) =>
+        {
+            _changeTimer.Stop();
+            _audioChanges?.FollowDefaultDeviceVolume();
+            RefreshActiveProfile();
+        };
+
+        _audioChanges = new AudioChangeMonitor();
+        // Notifications arrive on a Windows audio thread; hop to the UI thread without blocking it.
+        _audioChanges.Changed += () => Dispatcher.BeginInvoke(() =>
+        {
+            _changeTimer.Stop();
+            _changeTimer.Start();
+        });
+
+        _fallbackTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(60) };
+        _fallbackTimer.Tick += (_, _) => RefreshActiveProfile();
+        _fallbackTimer.Start();
         RefreshActiveProfile();
     }
 
@@ -103,34 +150,12 @@ public partial class App : Application
         Task.Run(() =>
         {
             ProfileApplyResult result = _applier.Apply(profile);
-            LogApply(profile, result);
             Dispatcher.Invoke(() =>
             {
                 ShowNotification(result, profile.HotkeyDigit);
                 RefreshActiveProfile();
             });
         });
-    }
-
-    /// <summary>Diagnostic log of what was actually applied (temporary, for debugging).</summary>
-    private void LogApply(AudioProfile profile, ProfileApplyResult result)
-    {
-        try
-        {
-            string path = System.IO.Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "wap-build", "app-log.txt");
-            var sb = new System.Text.StringBuilder();
-            sb.AppendLine($"[{DateTime.Now:HH:mm:ss}] Applied '{profile.Name}' (hotkey {profile.HotkeyDigit})");
-            sb.AppendLine($"  device: {profile.Device?.DeviceName ?? "(current default)"}");
-            sb.AppendLine($"  spatial target: {(profile.Spatial is { } s ? $"{s.ProviderName} {s.Clsid}" : "(none/null)")}");
-            foreach (SettingResult r in result.Results)
-                sb.AppendLine($"  [{(r.Success ? "OK" : "FAIL")}] {r.Setting}: {r.Detail}");
-            string? dev = profile.Device?.DeviceId ?? _audio.GetDefaultDeviceId();
-            if (dev is not null)
-                sb.AppendLine($"  spatial AFTER: {_audio.GetSpatial(dev)}");
-            System.IO.File.AppendAllText(path, sb.ToString());
-        }
-        catch { /* diagnostics only */ }
     }
 
     private void ShowNotification(ProfileApplyResult result, int? number)
@@ -141,6 +166,7 @@ public partial class App : Application
         {
             if (ReferenceEquals(_notification, notification))
                 _notification = null;
+            ReleaseMemorySoon();
         };
         _notification = notification;
         notification.Show();
@@ -189,6 +215,7 @@ public partial class App : Application
             {
                 viewModel.Detach();
                 _settingsWindow = null;
+                ReleaseMemorySoon();
             };
             _settingsWindow.Show();
         }
@@ -196,6 +223,26 @@ public partial class App : Application
         {
             _settingsWindow.Activate();
         }
+    }
+
+    /// <summary>
+    /// Returns a closed window's memory to Windows. The app then sits idle in the tray, so .NET
+    /// would have no reason to clean up by itself. Waits a moment because WPF still holds on to a
+    /// window while it is closing, and starts over if another one closes meanwhile.
+    /// </summary>
+    private void ReleaseMemorySoon()
+    {
+        if (_memoryTimer is null)
+        {
+            _memoryTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+            _memoryTimer.Tick += (_, _) =>
+            {
+                _memoryTimer.Stop();
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+            };
+        }
+        _memoryTimer.Stop();
+        _memoryTimer.Start();
     }
 
     /// <summary>Called by the settings window after profiles change, to refresh hotkeys.</summary>
@@ -214,8 +261,9 @@ public partial class App : Application
 
     private void UpdateTray(AudioProfile? active)
     {
-        if (_trayIcon is null)
+        if (_trayIcon is null || _shownInTray == (active?.Name, active?.HotkeyDigit))
             return;
+        _shownInTray = (active?.Name, active?.HotkeyDigit);
 
         if (active is null)
         {
@@ -278,7 +326,10 @@ public partial class App : Application
 
     private void ExitApp()
     {
-        _activeTimer?.Stop();
+        _fallbackTimer?.Stop();
+        _changeTimer?.Stop();
+        _memoryTimer?.Stop();
+        _audioChanges?.Dispose();
         _trayIcon?.Dispose();
         _generatedTrayIcon?.Dispose();
         _hotkeys?.Dispose();

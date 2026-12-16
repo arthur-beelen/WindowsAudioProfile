@@ -11,4 +11,6 @@
     <SolidColorBrush x:Key="Brush.Accent"            Color="#FF3B82F6" />
     <SolidColorBrush x:Key="Brush.AccentForeground"  Color="#FFFFFFFF" />
     <SolidColorBrush x:Key="Brush.Active"            Color="#FF4ADE80" />
+    <SolidColorBrush x:Key="Brush.ScrollThumb"       Color="#FF55555C" />
+    <SolidColorBrush x:Key="Brush.ScrollThumbHover"  Color="#FF7A7A82" />
 </ResourceDictionary>

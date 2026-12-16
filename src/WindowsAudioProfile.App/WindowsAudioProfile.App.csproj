@@ -2,11 +2,13 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <!-- Oldest Windows we run on: 10 version 1809, the first with the spatial sound API. -->
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
-    <!-- Ships inside the .exe; requests administrator rights at launch (see app.manifest). -->
+    <!-- Ships inside the .exe: normal user rights, supported Windows versions, DPI. -->
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- Friendly product info shown in Task Manager / file properties. -->
     <AssemblyName>WindowsAudioProfile</AssemblyName>
@@ -21,16 +23,6 @@
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
     <!-- System tray icon, context menu, and notification balloons for WPF. -->
     <PackageReference Include="H.NotifyIcon.Wpf" Version="2.2.0" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <!-- NirSoft SoundVolumeView: the only mechanism that actually ACTIVATES a spatial-audio
-         provider (Windows exposes no public API for it). Shipped next to the app under a
-         SoundVolumeView\ folder; CoreAudioController.SetSpatial drives it. readme.txt is the
-         NirSoft license, bundled as required for redistribution. -->
-    <None Include="..\..\third-party\SoundVolumeView\**\*"
-          Link="SoundVolumeView\%(RecursiveDir)%(Filename)%(Extension)"
-          CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

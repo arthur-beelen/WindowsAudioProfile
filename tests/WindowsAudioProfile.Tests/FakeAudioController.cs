@@ -22,9 +22,21 @@ internal sealed class FakeAudioController : IAudioController
 
     public void SetDefaultDevice(string deviceId) => Record("device", $"device:{deviceId}");
     public void SetVolume(string deviceId, int percent) => Record("volume", $"volume:{deviceId}:{percent}");
-    public void SetFormat(string deviceId, FormatSetting format) => Record("format", $"format:{deviceId}");
+    public void SetFormat(string deviceId, FormatSetting format)
+    {
+        Record("format", $"format:{deviceId}");
+        FormatValue = format;
+    }
     public void SetEnhancements(string deviceId, bool enabled) => Record("enhancements", $"enhancements:{deviceId}:{enabled}");
-    public void SetSpatial(string deviceId, Guid providerClsid) => Record("spatial", $"spatial:{deviceId}:{providerClsid}");
+    public void SetSpatial(string deviceId, Guid providerClsid)
+    {
+        Record("spatial", $"spatial:{deviceId}:{providerClsid}");
+        if (FormatForcedBySpatial is { } forced && providerClsid != Guid.Empty)
+            FormatValue = forced;
+    }
+
+    /// <summary>Simulates Windows changing the format when spatial audio is turned on.</summary>
+    public FormatSetting? FormatForcedBySpatial { get; set; }
 
     // Current-state values the readers return (settable so tests can simulate live state).
     public int VolumeValue { get; set; } = 50;

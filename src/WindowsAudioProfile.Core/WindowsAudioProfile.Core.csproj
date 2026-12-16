@@ -1,8 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <!-- "-windows" unlocks Windows-only APIs (registry, audio COM). -->
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <!-- "-windows" unlocks Windows-only APIs (registry, audio COM); the SDK version after it
+         adds the modern WinRT APIs (Windows.Media.Audio, used for spatial sound). -->
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <!-- Oldest Windows we run on: 10 version 1809, the first with the spatial sound API. -->
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
@@ -10,6 +13,11 @@
   <ItemGroup>
     <!-- NAudio: friendly wrapper over Windows Core Audio (device list + volume). -->
     <PackageReference Include="NAudio" Version="2.2.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Lets the tests reach internal helpers such as SpatialAudio. -->
+    <InternalsVisibleTo Include="WindowsAudioProfile.Tests" />
   </ItemGroup>
 
 </Project>

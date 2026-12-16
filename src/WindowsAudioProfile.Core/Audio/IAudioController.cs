@@ -27,7 +27,10 @@ public interface IAudioController
     /// <summary>Enables or disables the device's system audio effects ("enhancements").</summary>
     void SetEnhancements(string deviceId, bool enabled);
 
-    /// <summary>Sets the spatial sound provider for the device (live, via the audio service).</summary>
+    /// <summary>
+    /// Sets the spatial sound provider for the device. Throws if it can't be applied; a provider
+    /// that isn't available on the device also turns spatial sound off.
+    /// </summary>
     void SetSpatial(string deviceId, Guid providerClsid);
 
     /// <summary>Lists the spatial sound providers available for the device (always includes Off).</summary>
@@ -44,6 +47,6 @@ public interface IAudioController
     /// <summary>Whether enhancements are enabled, or null if the device has no effects to toggle.</summary>
     bool? GetEnhancements(string deviceId);
 
-    /// <summary>Current active spatial provider CLSID (<see cref="Guid.Empty"/> = Off), or null if unknown.</summary>
+    /// <summary>Currently chosen spatial provider CLSID (<see cref="Guid.Empty"/> = Off), or null if unknown.</summary>
     Guid? GetSpatial(string deviceId);
 }
