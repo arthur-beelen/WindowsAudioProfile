@@ -29,25 +29,34 @@ public sealed class CoreAudioController : IAudioController
         return devices;
     }
 
-    public string? GetDefaultDeviceId()
+    public string? GetDefaultDeviceId() => GetDefaultDeviceId(Role.Multimedia);
+
+    private static string? GetDefaultDeviceId(Role role)
     {
         using var enumerator = new MMDeviceEnumerator();
-        if (!enumerator.HasDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia))
+        if (!enumerator.HasDefaultAudioEndpoint(DataFlow.Render, role))
             return null;
 
-        using MMDevice device = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+        using MMDevice device = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, role);
         return device.ID;
     }
 
     public void SetDefaultDevice(string deviceId)
     {
-        // Create the undocumented COM object and switch all three roles.
+        // Only switch the roles that differ: Windows announces a device change to every program
+        // even when the default stays the same.
+        ERole[] roles = new[] { ERole.Console, ERole.Multimedia, ERole.Communications }
+            .Where(role => GetDefaultDeviceId((Role)role) != deviceId)
+            .ToArray();
+        if (roles.Length == 0)
+            return;
+
+        // There is no public API for this; use the undocumented COM object.
         var policyConfig = (IPolicyConfig)new PolicyConfigClient();
         try
         {
-            Marshal.ThrowExceptionForHR(policyConfig.SetDefaultEndpoint(deviceId, ERole.Console));
-            Marshal.ThrowExceptionForHR(policyConfig.SetDefaultEndpoint(deviceId, ERole.Multimedia));
-            Marshal.ThrowExceptionForHR(policyConfig.SetDefaultEndpoint(deviceId, ERole.Communications));
+            foreach (ERole role in roles)
+                Marshal.ThrowExceptionForHR(policyConfig.SetDefaultEndpoint(deviceId, role));
         }
         finally
         {
