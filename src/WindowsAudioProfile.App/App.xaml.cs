@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using H.NotifyIcon;
 using WindowsAudioProfile.App.Hotkeys;
@@ -33,6 +34,8 @@ public partial class App : Application
     private AudioChangeMonitor? _audioChanges;
     private DispatcherTimer? _changeTimer;   // waits for a burst of change notifications to end
     private DispatcherTimer? _fallbackTimer; // in case a change comes without a notification
+    private DispatcherTimer? _memoryTimer;   // see ReleaseMemorySoon
+    private (string? Name, int? Digit)? _shownInTray; // what the tray icon currently displays
     private Icon? _generatedTrayIcon; // current dynamically-rendered tray icon (disposed on replace)
 
     /// <summary>Raised on the UI thread whenever the active-profile evaluation may have changed.</summary>
@@ -55,6 +58,10 @@ public partial class App : Application
             Shutdown();
             return;
         }
+
+        // Draw with the CPU. Otherwise WPF loads the graphics driver into the process for the first
+        // window, which costs about 100 MB and is never released. These windows are tiny.
+        System.Windows.Media.RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
 
         // The app stays alive in the tray even when no window is open.
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
@@ -167,6 +174,7 @@ public partial class App : Application
         {
             if (ReferenceEquals(_notification, notification))
                 _notification = null;
+            ReleaseMemorySoon();
         };
         _notification = notification;
         notification.Show();
@@ -215,6 +223,7 @@ public partial class App : Application
             {
                 viewModel.Detach();
                 _settingsWindow = null;
+                ReleaseMemorySoon();
             };
             _settingsWindow.Show();
         }
@@ -222,6 +231,26 @@ public partial class App : Application
         {
             _settingsWindow.Activate();
         }
+    }
+
+    /// <summary>
+    /// Returns a closed window's memory to Windows. The app then sits idle in the tray, so .NET
+    /// would have no reason to clean up by itself. Waits a moment because WPF still holds on to a
+    /// window while it is closing, and starts over if another one closes meanwhile.
+    /// </summary>
+    private void ReleaseMemorySoon()
+    {
+        if (_memoryTimer is null)
+        {
+            _memoryTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+            _memoryTimer.Tick += (_, _) =>
+            {
+                _memoryTimer.Stop();
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+            };
+        }
+        _memoryTimer.Stop();
+        _memoryTimer.Start();
     }
 
     /// <summary>Called by the settings window after profiles change, to refresh hotkeys.</summary>
@@ -240,8 +269,9 @@ public partial class App : Application
 
     private void UpdateTray(AudioProfile? active)
     {
-        if (_trayIcon is null)
+        if (_trayIcon is null || _shownInTray == (active?.Name, active?.HotkeyDigit))
             return;
+        _shownInTray = (active?.Name, active?.HotkeyDigit);
 
         if (active is null)
         {
@@ -306,6 +336,7 @@ public partial class App : Application
     {
         _fallbackTimer?.Stop();
         _changeTimer?.Stop();
+        _memoryTimer?.Stop();
         _audioChanges?.Dispose();
         _trayIcon?.Dispose();
         _generatedTrayIcon?.Dispose();
