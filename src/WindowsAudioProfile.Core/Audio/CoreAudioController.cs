@@ -66,6 +66,11 @@ public sealed class CoreAudioController : IAudioController
 
     public void SetFormat(string deviceId, FormatSetting format)
     {
+        // Setting a format restarts every stream on the device, even when nothing changes, which
+        // is audible. So leave it alone if it's already right.
+        if (GetFormat(deviceId) == format)
+            return;
+
         // 1) Persist the default format in the registry (this is what the Sound panel shows).
         WriteFormatToRegistry(deviceId, format);
         // 2) Ask the audio service to apply it to the running endpoint (best-effort).

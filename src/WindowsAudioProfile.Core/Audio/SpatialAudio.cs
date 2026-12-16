@@ -34,6 +34,12 @@ internal static class SpatialAudio
         string winRtId = ToWinRtDeviceId(deviceId);
         var device = SpatialAudioDeviceConfiguration.GetForDeviceId(winRtId);
 
+        // Windows restarts every stream on the device even when the format stays the same, which
+        // is audible. So leave it alone if it's already both chosen and active.
+        if (Parse(device.DefaultSpatialAudioFormat) == providerClsid
+            && Parse(device.ActiveSpatialAudioFormat) == providerClsid)
+            return;
+
         Task<SetDefaultSpatialAudioFormatResult> request =
             device.SetDefaultSpatialAudioFormatAsync(ToSubtype(providerClsid)).AsTask();
         if (Task.WhenAny(request, Task.Delay(SetTimeout)).GetAwaiter().GetResult() != request)
@@ -45,7 +51,7 @@ internal static class SpatialAudio
 
         // "Succeeded" means the choice was accepted; check that it is actually in effect as well.
         DateTime deadline = DateTime.UtcNow + ActivationTimeout;
-        while (GetActive(winRtId) != providerClsid)
+        while (Parse(SpatialAudioDeviceConfiguration.GetForDeviceId(winRtId).ActiveSpatialAudioFormat) != providerClsid)
         {
             if (DateTime.UtcNow >= deadline)
                 throw new InvalidOperationException("Windows saved the spatial audio choice but did not activate it.");
@@ -53,10 +59,7 @@ internal static class SpatialAudio
         }
     }
 
-    private static Guid? GetActive(string winRtId) =>
-        Guid.TryParse(SpatialAudioDeviceConfiguration.GetForDeviceId(winRtId).ActiveSpatialAudioFormat, out Guid clsid)
-            ? clsid
-            : null;
+    private static Guid? Parse(string? subtype) => Guid.TryParse(subtype, out Guid clsid) ? clsid : null;
 
     internal static string Describe(SetDefaultSpatialAudioFormatStatus status) => status switch
     {
